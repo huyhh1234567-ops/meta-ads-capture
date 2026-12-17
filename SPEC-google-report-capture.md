@@ -2,33 +2,56 @@
 
 ## Mục tiêu
 
-Chụp Google Ads hàng loạt từ file report tải trên web Google Ads (Campaign / Ad group / Ad report).
-Người dùng tick **loại campaign** và **cấp** cần chụp, giống cách tick cấp khi chụp Meta; tool tự dựng cây,
-tự lọc theo lựa chọn, tự mở từng màn theo ID và chụp. Không bao giờ sửa quảng cáo.
+Chụp Google Ads hàng loạt. **Cách chính: người dùng mở bảng Campaigns của Google Ads** (lọc sẵn tùy ý), bấm chạy;
+tool tự đọc danh sách campaign trên bảng, tự lọc theo loại + cấp đã tick, tự vào từng campaign, tự bấm Settings và chụp,
+rồi đi tiếp xuống Ad group / Ad nếu có tick. Không cần file. **Cách phụ:** import file report (mục 1) khi cần danh sách cố định.
+Người dùng tick **loại campaign** và **cấp** cần chụp, giống cách tick cấp khi chụp Meta. Không bao giờ sửa quảng cáo.
 
-Giai đoạn 1 (spec này): đọc report, chọn loại + cấp, chụp **SEM (Search)** đầy đủ tới từng ad RSA.
+Giai đoạn 1 (spec này): quét bảng Campaigns + import report, chọn loại + cấp, chụp **SEM (Search)** đầy đủ tới từng ad RSA.
 Các loại khác đã được đọc, phân loại và hiện trên giao diện, nhưng chế độ chụp riêng làm ở giai đoạn sau (xem cuối spec).
 
 ## Công nghệ và cấu trúc
 
 Chrome extension Manifest V3, JavaScript thuần, không thêm thư viện, không thêm quyền.
 - `xlsx-parser.js`: giữ nguyên; đã đọc được report Google (đã thử với file thật).
-- `popup.js`, `popup.html`: nhận file Google, dựng cây, ô tick loại campaign và cấp.
+- `popup.js`, `popup.html`: nút quét bảng, nhận file Google, dựng cây, ô tick loại campaign và cấp.
 - `background.js`: thay `googleCaptureJobs` (danh sách `Tên | URL` nhập tay) bằng job dựng từ cây report; vẫn giữ chế độ nhập tay cũ làm dự phòng.
-- `google-content.js`: xác minh màn đang mở đúng ID/tên trước khi chụp; liệt kê và mở từng ad trong ad group.
+- `google-content.js`: đọc bảng Campaigns / Ad groups / Ads trên màn hình (mục 0); bấm Settings; xác minh màn đang mở đúng ID/tên trước khi chụp; liệt kê và mở từng ad trong ad group.
 - `tests/`: fixture report giả + test hồi quy.
 
 ## Lệnh kiểm tra
 
 `node tests/check.js`; `node --check` cho mọi file JS đã sửa. Không có bước build.
-Kiểm tra thực tế: Reload extension, F5 tab Google Ads, import 3 report, chạy thử với 1 campaign SEM.
+Kiểm tra thực tế: Reload extension, F5 tab Google Ads, mở bảng Campaigns lọc còn 1–2 campaign SEM, quét và chụp; sau đó thử import 3 report.
 
 ## Quy ước code
 
 Giữ helper, kiểu đặt tên, định dạng hai khoảng trắng và thông báo lỗi tiếng Việt như hiện có.
 Không đổi luồng Meta. Version tăng đồng bộ ở `manifest.json`, `google-content.js` (`MAC_CAPTURE_INIT`) và kiểm tra version trong `background.js`.
 
-## 1. Định dạng report (đã kiểm tra trên file thật 17/12/2026)
+## 0. Quét bảng Campaigns (cách chính)
+
+Luồng người dùng: mở `https://ads.google.com/aw/campaigns?...` ở cấp tài khoản, tự lọc bảng như muốn (trạng thái, loại, tên…),
+tick loại + cấp trong tool, bấm **Bắt đầu**. Tool làm hết phần còn lại.
+
+**a. Đọc danh sách campaign trên bảng** (`google-content.js`, chỉ đọc):
+- Chỉ chạy khi tab đang ở bảng Campaigns cấp tài khoản (URL `/aw/campaigns` không có `campaignId`). Ở màn khác: báo `Hãy mở bảng Campaigns của tài khoản rồi chạy lại.`
+- Với mỗi hàng: tên campaign, **Campaign ID** (từ `campaignId=` trong link tên campaign; nếu bảng có cột `Campaign ID` thì đối chiếu cho khớp), **loại** (cột `Campaign type`), trạng thái (cột `Campaign status` / `Status`).
+- Bảng thiếu cột `Campaign type`: không đoán; báo `Hãy thêm cột Campaign type vào bảng (Columns → Attributes).` Thiếu được ID của một hàng: bỏ hàng đó và liệt kê trong cảnh báo.
+- **Đọc hết mọi hàng, kể cả hàng chưa hiện**: bảng Google tải dần khi cuộn và có phân trang. Tool cuộn hết bảng và lật qua mọi trang (chỉ bấm nút chuyển trang), đếm số hàng đọc được so với tổng Google hiển thị (ví dụ `1 - 50 of 107`). Lệch số: dừng, không chụp thiếu.
+- Bỏ các dòng tổng (`Total: …`) và hàng không phải campaign.
+- Tôn trọng bộ lọc người dùng đã đặt trên bảng: chỉ lấy những gì bảng đang hiển thị; sau đó mới áp ô tick loại và ô "chỉ Enabled" của tool.
+
+**b. Xuống cấp dưới khi có tick Ad group / Ad**: tool tự mở danh sách bên trong từng campaign đã chọn và đọc tiếp theo cùng cách:
+- Ad group: bảng Ad groups của campaign (`/aw/adgroups?campaignId=<id>`, dạng link cần xác nhận lần chạy đầu) → tên, Ad group ID (từ link), trạng thái.
+- Ad: bảng Ads của ad group (`/aw/ads?campaignId=<id>&adGroupId=<id>`, đã xác nhận) → Ad ID, loại ad, trạng thái.
+- Không tick cấp dưới thì không mở các bảng này.
+
+**c. Xem trước rồi mới chụp**: sau khi quét, Side Panel hiện cây giống khi import file (`Đọc từ bảng: 12 Campaign (SEM 7 · Video 3 · Demand Gen 2)`) để người dùng bỏ tick bớt, rồi bấm chụp. Có tùy chọn `☐ Chụp luôn sau khi quét` để chạy thẳng không cần dừng xem.
+
+Sau khi có cây (từ bảng hoặc từ file), mọi bước sau (lọc loại × cấp, mở theo ID, bấm Settings, chụp, báo cáo) dùng chung một luồng.
+
+## 1. Định dạng report — cách phụ (đã kiểm tra trên file thật 17/12/2026)
 
 - File XLSX, 1 sheet (`Sheet0`).
 - Dòng 1: tên report (`Campaign report` / `Ad group report` / `Ad report`). Dòng 2: khoảng ngày. **Dòng 3: tiêu đề cột.** Dữ liệu từ dòng 4. Không có dòng Total ở cuối, nhưng nếu có dòng bắt đầu bằng `Total` thì bỏ qua.
@@ -68,7 +91,7 @@ Giá trị lạ không được đoán: xếp vào **Khác** và ghi nguyên vă
 
 Khi tab đang mở là Google Ads, khu vực chọn đổi thành:
 
-**a. Import report** — nút chọn file nhận nhiều `.xlsx`. Sau khi đọc: `Đã dựng cây: 10 Campaign, 32 Ad group, 449 Ad (SEM 4 · Video 2 · Demand Gen 3 · PMax 1)`.
+**a. Nguồn danh sách** — nút chính `Quét bảng Campaigns đang mở` (mục 0); nút phụ `Import report` chọn nhiều `.xlsx`. Sau khi đọc: `Đã dựng cây: 10 Campaign, 32 Ad group, 449 Ad (SEM 4 · Video 2 · Demand Gen 3 · PMax 1)`.
 
 **b. Loại campaign cần chụp** — ô tick, mỗi ô ghi số campaign đọc được:
 `☑ SEM (4)  ☐ Video (2)  ☐ Demand Gen (3)  ☐ Display (0)  ☐ PMax (1)`
@@ -136,6 +159,8 @@ Lưu lựa chọn loại/cấp/trạng thái vào storage như các tùy chọn 
 - Retry: lỗi lệch ID/tên/tài khoản **không** retry 3 lần (kết quả không đổi), báo ngay. Lỗi tải chậm/chuyển màn vẫn retry như cũ.
 
 ## Kiểm thử
+
+- Fixture HTML giả của bảng Campaigns / Ad groups / Ads: đọc tên, ID từ link, loại, trạng thái; bảng tải dần khi cuộn; nhiều trang; thiếu cột Campaign type; hàng không có ID; dòng Total; số hàng đọc được lệch tổng thì dừng.
 
 - Fixture giả (không dùng dữ liệu khách hàng) cho 3 report, cùng cấu trúc file thật: 2 dòng đầu, tiêu đề dòng 3, `--`, ID dạng chuỗi, `Campaign type` gồm `Search`, `In-stream video`, `Demand Gen`, `Performance Max` và một giá trị lạ.
 - Test đọc file: nhận đúng loại file theo cột; chỉ Ad report vẫn dựng đủ cây; thứ tự file bất kỳ; Ad group report không có `Campaign type` vẫn được phân loại; con mồ côi có cảnh báo; ID dài không mất chữ số.
