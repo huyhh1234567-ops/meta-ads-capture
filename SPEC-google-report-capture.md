@@ -131,8 +131,11 @@ Lưu lựa chọn loại/cấp/trạng thái vào storage như các tùy chọn 
 - **Màn Settings không có URL riêng**: bấm Settings ở menu trái thì URL không đổi.
 
 **d. Bấm Settings** (Campaign và Ad group): sau khi đã vào đúng mục và xác minh ID, **tool tự bấm mục `Settings` trong menu điều hướng bên trái** (khớp chữ `Settings` hoặc `Cài đặt`, chỉ tìm trong vùng menu điều hướng, không bấm nút nào trong nội dung). Sau đó chờ màn Settings tải xong và xác minh tên campaign/ad group như bên dưới rồi mới chụp. Không thấy đúng một mục Settings trong menu: dừng với lỗi rõ ràng, không đoán.
+
 **e. Mở một ad RSA**: mở danh sách Ads của ad group (link đã xác nhận), tìm đúng hàng có Ad ID cần chụp (đọc từ link/thuộc tính của hàng, cách đọc phải kiểm tra trên DOM thật), rồi mở màn xem/sửa của ad đó. Màn sửa ad Search chưa có URL thật; nếu Google dùng `deepLink` như Demand Gen thì có thể mở thẳng, nhưng phải xác nhận trên tài khoản thật trước.
+
 - Mọi cú bấm của tool chỉ là điều hướng (menu trái, mở ad để xem). Không bấm Save, Publish, Apply, Pause, Remove, Edit trong nội dung.
+
 **f. Xác minh trước khi chụp** (`google-content.js`):
   - URL cuối cùng vẫn chứa đúng ID cần mở (Google không chuyển sang màn khác hoặc trang đăng nhập).
   - Tên Campaign / Ad group hiện trên màn (breadcrumb hoặc tiêu đề) khớp chính xác với tên trong report.
