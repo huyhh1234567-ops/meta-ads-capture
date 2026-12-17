@@ -97,7 +97,13 @@ Lưu lựa chọn loại/cấp/trạng thái vào storage như các tùy chọn 
 
 - Mỗi job mang `campaignId`, `adGroupId`, `adId` (nếu có) và tên.
 - Tool tự tạo link `https://ads.google.com/aw/...` từ ID, giữ các tham số tài khoản (`ocid`, `__u`, `__c`… nếu có) lấy từ URL tab đang mở. Dùng lại `openGoogleCapturePage`.
-- **Dạng link chính xác cho Campaign / Ad group / Ad chưa được xác nhận** (xem Câu hỏi còn mở). Gom việc tạo link vào **một hàm duy nhất** để sửa một chỗ. Không đoán link rồi phát hành khi chưa có URL thật.
+- Gom việc tạo link vào **một hàm duy nhất** để sửa một chỗ. Không đoán link rồi phát hành khi chưa có URL thật.
+- Đã xác nhận từ URL thật (17/12/2026):
+  - Tham số tài khoản có trên mọi link: `ocid`, `euid`, `__u`, `uscid`, `__c`, `authuser`. Copy nguyên từ URL tab đang mở, không tự tạo.
+  - Danh sách Ads của một ad group: `/aw/ads?campaignId=<Campaign ID>&adGroupId=<Ad group ID>&ocid=<ocid>` (+ các tham số tài khoản).
+  - Màn sửa ad Demand Gen: `/aw/campaigns/edit/demandgen?campaignId=<id>&adGroupId=<id>&deepLink={"2":"<Ad group ID>","3":"<Ad ID>","4":2}` (deepLink được URL-encode). Đây là **màn Edit**: chỉ được xem, tuyệt đối không bấm Save/Publish; rời trang không lưu.
+  - `/aw/campaigns` và `/aw/adgroups` là bảng danh sách toàn tài khoản; `tableState` chỉ lưu cột, sắp xếp và khoảng ngày của bảng, không phải ID. Không dùng chúng để mở một mục cụ thể.
+- Chưa xác nhận: màn Settings của một campaign, màn Settings của một ad group, màn xem/sửa một ad RSA (SEM).
 - Sau khi mở, `google-content.js` phải xác minh trước khi chụp:
   - URL cuối cùng vẫn chứa đúng ID cần mở (Google không chuyển sang màn khác hoặc trang đăng nhập).
   - Tên Campaign / Ad group hiện trên màn (breadcrumb hoặc tiêu đề) khớp chính xác với tên trong report.
@@ -150,6 +156,6 @@ Lưu lựa chọn loại/cấp/trạng thái vào storage như các tùy chọn 
 
 ## Câu hỏi còn mở
 
-1. **URL thật** của màn Campaign settings, Ad group settings, danh sách Ads của một ad group, và màn chi tiết/preview một ad RSA (copy từ thanh địa chỉ). Cần để viết hàm tạo link ở mục 4. Chưa có thì Antigravity chỉ làm phần đọc report + giao diện + test, chưa nối phần mở màn.
+1. **URL thật** còn thiếu: màn Settings của một campaign, màn Settings của một ad group, và màn xem/sửa một ad RSA (danh sách Ads và màn sửa ad Demand Gen đã có ở mục 4). Chưa có thì Antigravity làm phần đọc report + giao diện + test + mở danh sách Ads, chưa nối màn Settings và màn ad RSA.
 2. Ảnh chụp màn chi tiết/preview một ad RSA: tool đọc `Ad ID` từ đâu trên màn đó.
 3. Giao diện Google Ads của người dùng là tiếng Anh hay tiếng Việt (ảnh hưởng nhận diện tên trên màn hình, không ảnh hưởng report vì cột report đã kiểm tra là tiếng Anh).
