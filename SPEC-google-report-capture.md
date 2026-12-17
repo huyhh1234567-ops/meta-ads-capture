@@ -103,7 +103,12 @@ Lưu lựa chọn loại/cấp/trạng thái vào storage như các tùy chọn 
   - Danh sách Ads của một ad group: `/aw/ads?campaignId=<Campaign ID>&adGroupId=<Ad group ID>&ocid=<ocid>` (+ các tham số tài khoản).
   - Màn sửa ad Demand Gen: `/aw/campaigns/edit/demandgen?campaignId=<id>&adGroupId=<id>&deepLink={"2":"<Ad group ID>","3":"<Ad ID>","4":2}` (deepLink được URL-encode). Đây là **màn Edit**: chỉ được xem, tuyệt đối không bấm Save/Publish; rời trang không lưu.
   - `/aw/campaigns` và `/aw/adgroups` là bảng danh sách toàn tài khoản; `tableState` chỉ lưu cột, sắp xếp và khoảng ngày của bảng, không phải ID. Không dùng chúng để mở một mục cụ thể.
-- Chưa xác nhận: màn Settings của một campaign, màn Settings của một ad group, màn xem/sửa một ad RSA (SEM).
+  - Vào bên trong một campaign: `/aw/campaigns?campaignId=<Campaign ID>&ocid=<ocid>` (+ tham số tài khoản; link thật còn có `workspaceId`, `ascid`).
+  - **Màn Settings không có URL riêng**: bấm Settings ở menu trái thì URL không đổi (người dùng đã thử 17/12/2026).
+- Cách mở màn Settings (Campaign và Ad group): mở link có ID ở trên, chờ trang ổn định, rồi **tool tự bấm mục `Settings` trong menu điều hướng bên trái** (khớp chữ `Settings` hoặc `Cài đặt`, chỉ tìm trong vùng menu điều hướng, không bấm nút nào trong nội dung). Sau đó chờ màn Settings tải xong và xác minh tên campaign/ad group như bên dưới rồi mới chụp. Không thấy đúng một mục Settings trong menu: dừng với lỗi rõ ràng, không đoán.
+  - Ad group: mở `/aw/adgroups?campaignId=<id>&adGroupId=<id>&ocid=<ocid>` rồi bấm Settings như trên. **Dạng link này chưa xác nhận**; nếu sau khi mở, URL không còn giữ `adGroupId` hoặc tên ad group không khớp thì dừng (không chụp nhầm), báo để cập nhật spec.
+- Mở một ad RSA: mở danh sách Ads của ad group (link đã xác nhận), tìm đúng hàng có Ad ID cần chụp (đọc từ link/thuộc tính của hàng, cách đọc phải kiểm tra trên DOM thật), rồi mở màn xem/sửa của ad đó. Màn sửa ad Search chưa có URL thật; nếu Google dùng `deepLink` như Demand Gen thì có thể mở thẳng, nhưng phải xác nhận trên tài khoản thật trước.
+- Mọi cú bấm của tool chỉ là điều hướng (menu trái, mở ad để xem). Không bấm Save, Publish, Apply, Pause, Remove, Edit trong nội dung.
 - Sau khi mở, `google-content.js` phải xác minh trước khi chụp:
   - URL cuối cùng vẫn chứa đúng ID cần mở (Google không chuyển sang màn khác hoặc trang đăng nhập).
   - Tên Campaign / Ad group hiện trên màn (breadcrumb hoặc tiêu đề) khớp chính xác với tên trong report.
@@ -156,6 +161,6 @@ Lưu lựa chọn loại/cấp/trạng thái vào storage như các tùy chọn 
 
 ## Câu hỏi còn mở
 
-1. **URL thật** còn thiếu: màn Settings của một campaign, màn Settings của một ad group, và màn xem/sửa một ad RSA (danh sách Ads và màn sửa ad Demand Gen đã có ở mục 4). Chưa có thì Antigravity làm phần đọc report + giao diện + test + mở danh sách Ads, chưa nối màn Settings và màn ad RSA.
+1. Màn Settings không có URL riêng nên tool tự bấm Settings ở menu trái (mục 4). Còn cần xác nhận trên tài khoản thật: link vào một ad group (`/aw/adgroups?campaignId=…&adGroupId=…`) và cách mở màn xem/sửa một ad RSA từ Ad ID.
 2. Ảnh chụp màn chi tiết/preview một ad RSA: tool đọc `Ad ID` từ đâu trên màn đó.
 3. Giao diện Google Ads của người dùng là tiếng Anh hay tiếng Việt (ảnh hưởng nhận diện tên trên màn hình, không ảnh hưởng report vì cột report đã kiểm tra là tiếng Anh).
