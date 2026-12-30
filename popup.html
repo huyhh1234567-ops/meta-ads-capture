@@ -26,12 +26,47 @@
       <p class="output-note">Chỉ bật Link Preview nếu bạn không cần chụp ảnh.</p>
     </section>
     <section id="googlePanel" class="card hidden">
-      <h2>Chụp Google Ads</h2>
-      <p class="output-note">Mở màn thiết lập cần chụp. Tool cuộn và ghép thành một ảnh dài. Google có nhiều màn riêng: dán link từng màn bên dưới để chụp lần lượt, hoặc để trống để chụp màn hiện tại. Mở sẵn các mục thu gọn bạn cần trong ảnh.</p>
-      <label class="format-label">Cấp của màn hiện tại<select id="googleLevel"><option value="campaign">Campaign</option><option value="adset">Ad group</option><option value="ad">Ad</option></select></label>
-      <label class="format-label">Tên và link các màn (mỗi dòng một màn)</label>
-      <textarea id="googlePages" placeholder="Campaign A | https://ads.google.com/...&#10;Ad group B | https://ads.google.com/..."></textarea>
-      <small>Copy link trực tiếp từ thanh địa chỉ Google Ads. Chế độ này chụp ảnh, chưa tự lấy link preview hoặc tự mở toàn bộ mục thiết lập.</small>
+      <h2>Chụp Google Ads từ report</h2>
+      <p class="output-note">Mở bảng <strong>Campaigns</strong> trên Google Ads, nhập file report (.xlsx), chọn loại campaign và cấp cần chụp. Tool tìm theo tên và xác minh ID trước khi chụp.</p>
+      <div class="import-row google-import-row">
+        <label class="import-button">Nhập report Google (.xlsx)<input id="googleImportFile" type="file" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+        <small id="googleImportStatus">Chọn một hoặc nhiều file Campaign / Ad group / Ad report (.xlsx).</small>
+      </div>
+      <div id="googleImportWarnings" class="google-warnings hidden"></div>
+      <div id="googleTypesSection" class="google-subblock">
+        <strong class="google-subtitle">Loại campaign cần chụp</strong>
+        <div class="level-actions capture-options google-type-options">
+          <label id="googleTypeLabelSEM" class="level-check google-type-check"><input type="checkbox" id="googleTypeSEM" checked><span class="google-type-text">SEM (0)</span></label>
+          <label id="googleTypeLabelVideo" class="level-check google-type-check is-disabled"><input type="checkbox" id="googleTypeVideo" disabled><span class="google-type-text">Video (0) <em class="coming-soon">(sắp có)</em></span></label>
+          <label id="googleTypeLabelDemandGen" class="level-check google-type-check is-disabled"><input type="checkbox" id="googleTypeDemandGen" disabled><span class="google-type-text">Demand Gen (0) <em class="coming-soon">(sắp có)</em></span></label>
+          <label id="googleTypeLabelDisplay" class="level-check google-type-check is-disabled"><input type="checkbox" id="googleTypeDisplay" disabled><span class="google-type-text">Display (0) <em class="coming-soon">(sắp có)</em></span></label>
+          <label id="googleTypeLabelPMax" class="level-check google-type-check is-disabled"><input type="checkbox" id="googleTypePMax" disabled><span class="google-type-text">PMax (0) <em class="coming-soon">(sắp có)</em></span></label>
+          <label id="googleTypeLabelOther" class="level-check google-type-check is-disabled hidden"><input type="checkbox" id="googleTypeOther" disabled><span class="google-type-text">Khác (0) <em class="coming-soon">(không chụp)</em></span></label>
+        </div>
+      </div>
+      <div id="googleLevelsSection" class="google-subblock">
+        <strong class="google-subtitle">Cấp cần chụp</strong>
+        <div class="level-actions capture-options">
+          <label class="level-check"><input type="checkbox" id="googleIncludeCampaign" checked> Ảnh Campaign</label>
+          <label class="level-check"><input type="checkbox" id="googleIncludeAdgroup" checked> Ảnh Ad group</label>
+          <label class="level-check"><input type="checkbox" id="googleIncludeAd" checked> Ảnh Ad</label>
+          <label class="level-check preview-only-check"><input type="checkbox" id="googleCapturePreview" checked> Preview Ad</label>
+        </div>
+      </div>
+      <label class="check google-enabled-check"><input type="checkbox" id="googleEnabledOnly" checked><span>Chỉ chụp mục đang chạy (Enabled) <small>(Tắt để lấy thêm Paused; Removed luôn bỏ qua)</small></span></label>
+      <div id="googleStructureManager" class="structure-manager hidden">
+        <div class="structure-head"><div><strong>Cây report Google Ads</strong><small>Bỏ tick từng Campaign / Ad group / Ad nếu không muốn chụp.</small></div><button id="clearGoogleTree" type="button" class="mini-button">Xóa report</button></div>
+        <div id="googleStructureTree" class="structure-tree"></div>
+        <div class="structure-actions"><button id="resetGoogleTree" type="button" class="mini-button">Chọn lại tất cả</button><span id="googleTreeSummary"></span></div>
+      </div>
+      <details id="googleManualFallback" class="google-manual-fallback">
+        <summary>Chế độ nhập link từng màn thủ công (dự phòng)</summary>
+        <p class="output-note">Dùng khi chưa import report: dán link từng màn bên dưới để chụp lần lượt, hoặc để trống để chụp màn hiện tại.</p>
+        <label class="format-label">Cấp của màn hiện tại<select id="googleLevel"><option value="campaign">Campaign</option><option value="adset">Ad group</option><option value="ad">Ad</option></select></label>
+        <label class="format-label">Tên và link các màn (mỗi dòng một màn)</label>
+        <textarea id="googlePages" placeholder="Campaign A | https://ads.google.com/...&#10;Ad group B | https://ads.google.com/..."></textarea>
+        <small>Copy link trực tiếp từ thanh địa chỉ Google Ads.</small>
+      </details>
     </section>
     <section class="card">
       <div class="section-title"><span>2</span><div><h2>Ảnh sẽ được lưu ở đâu?</h2><p>Bạn có thể đổi lựa chọn bất cứ lúc nào.</p></div></div>
@@ -52,12 +87,6 @@
     <section id="metaPanel" class="card compact">
       <div class="section-title"><span>3</span><div><h2>Danh sách cần chụp</h2><p>Tool chỉ chạy một tab Meta để bảo đảm ổn định.</p></div></div>
       <small id="sessionHint" class="session-hint">Khi bấm bắt đầu, tool sẽ xử lý tab Ads Manager đang mở trước mặt bạn.</small>
-      <label for="targetCampaigns" class="format-label">Campaign</label>
-      <textarea id="targetCampaigns" class="ad-list" placeholder="[FACEBOOK] DOMINOS - REACH..."></textarea>
-      <label for="targetAdsets" class="format-label">Ad Set</label>
-      <textarea id="targetAdsets" class="ad-list" placeholder="Q3-26_Post 5236..."></textarea>
-      <label for="targetAds" class="format-label">Ads</label>
-      <textarea id="targetAds" class="ad-list" placeholder="Post 5236_DP_FBR_BRANDING..."></textarea>
       <div class="import-row"><label class="import-button">Nhập file Excel/CSV<input id="importFile" type="file" accept=".xlsx,.csv,.txt,.tsv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"></label><small id="importStatus">App tự đọc file export Meta, không cần chỉnh lại.</small></div>
       <div id="structureManager" class="structure-manager hidden">
         <div class="structure-head"><div><strong>Cấu trúc kết quả Copy</strong><small>Kéo thả để đổi thứ tự hoặc chuyển Ad set/Ad sang nhóm khác.</small></div><button id="clearTree" type="button" class="mini-button">Xóa cây</button></div>
@@ -65,6 +94,42 @@
         <div class="structure-actions"><button id="resetTree" type="button" class="mini-button">Khôi phục theo file</button><span id="treeSummary"></span></div>
       </div>
       <p class="output-note">Kết quả được giữ trong khung Copy; tool không tự tải file TXT.</p>
+      <div id="manualEntryBlock" class="manual-entry-block">
+        <div class="manual-entry-head">
+          <strong>Nhập thủ công (khi không import file)</strong>
+          <small>Mỗi dòng một mục. Dòng ID thứ N đi với dòng Tên thứ N; để trống ID nếu không có.</small>
+        </div>
+        <div class="manual-pair-row">
+          <div class="manual-field">
+            <label for="targetCampaigns" class="format-label">Tên Campaign</label>
+            <textarea id="targetCampaigns" class="ad-list" placeholder="[FACEBOOK] BRAND - REACH..."></textarea>
+          </div>
+          <div class="manual-field">
+            <label for="targetCampaignIds" class="format-label">ID Campaign</label>
+            <textarea id="targetCampaignIds" class="ad-list" placeholder="120200000000000001"></textarea>
+          </div>
+        </div>
+        <div class="manual-pair-row">
+          <div class="manual-field">
+            <label for="targetAdsets" class="format-label">Tên Ad set</label>
+            <textarea id="targetAdsets" class="ad-list" placeholder="Q3-26_Post 5236..."></textarea>
+          </div>
+          <div class="manual-field">
+            <label for="targetAdsetIds" class="format-label">ID Ad set</label>
+            <textarea id="targetAdsetIds" class="ad-list" placeholder="120200000000000002"></textarea>
+          </div>
+        </div>
+        <div class="manual-pair-row">
+          <div class="manual-field">
+            <label for="targetAds" class="format-label">Tên Ad</label>
+            <textarea id="targetAds" class="ad-list" placeholder="Post 5236_DP_FBR_BRANDING..."></textarea>
+          </div>
+          <div class="manual-field">
+            <label for="targetAdIds" class="format-label">ID Ad</label>
+            <textarea id="targetAdIds" class="ad-list" placeholder="120200000000000003"></textarea>
+          </div>
+        </div>
+      </div>
       <label class="check preview-link-option advantage-option"><input type="checkbox" id="highlightAdvantage"><span><strong>Khoanh Advantage+ của Ad</strong><small>Khoanh Advantage+ creative / creative enhancements ở cấp Ad. Không khoanh Advantage+ Audience hoặc Placements của Ad set.</small></span></label>
       <label class="check preview-link-option advantage-option"><input type="checkbox" id="highlightTA"><span><strong>Khoanh TA / Đối tượng</strong><small>Khoanh riêng phần Audience / Targeting trong ảnh Ad set.</small></span></label>
       <label class="check preview-link-option advantage-option"><input type="checkbox" id="highlightBudget"><span><strong>Khoanh ngân sách</strong><small>Khoanh phần Budget trong ảnh Campaign hoặc Ad set; không đổi cài đặt quảng cáo.</small></span></label>
@@ -100,6 +165,7 @@
     </div></details>
   </main>
   <script src="xlsx-parser.js"></script>
+  <script src="google-report.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

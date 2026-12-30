@@ -1,12 +1,15 @@
 const ids = [
   'filenamePrefix','folderId','webhookUrl','webhookToken','makePublic','rowSelector','nameSelector',
   'scrollSelector','previewSelector','currentNameSelector','adPattern','settleMs','maxLoadWaitMs','overlapRatio',
-  'maxShots','highResolution','highlightAdvantage','highlightTA','highlightBudget','hideChrome','exportJson','backgroundMode','autoHidePanel','compactLinks','platform','googlePages','googleLevel','captureMode','capturePace'
+  'maxShots','highResolution','highlightAdvantage','highlightTA','highlightBudget','hideChrome','exportJson','backgroundMode','autoHidePanel','compactLinks','platform','googlePages','googleLevel','captureMode','capturePace',
+  'googleTypeSEM','googleIncludeCampaign','googleIncludeAdgroup','googleIncludeAd','googleCapturePreview','googleEnabledOnly'
 ];
 const $ = (id) => document.getElementById(id);
 let timer = null;
 let captureTree = [];
 let importedTree = [];
+let googleReportTree = [];
+let googleReportWarnings = [];
 let draggedNodeId = null;
 const SESSION_IDS = ['session1'];
 let activeSessionId = 'session1';
@@ -16,6 +19,7 @@ function emptySession(index) {
   return {
     tabId: '',
     targetCampaigns: '', targetAdsets: '', targetAds: '',
+    targetCampaignIds: '', targetAdsetIds: '', targetAdIds: '',
     includeCampaign: true, includeAdset: true,
     captureAdImage: true, captureAdPreview: true,
     captureTree: [], importedTree: [],
@@ -33,12 +37,27 @@ function syncFormToSession() {
   session.targetCampaigns = $('targetCampaigns').value;
   session.targetAdsets = $('targetAdsets').value;
   session.targetAds = $('targetAds').value;
+  session.targetCampaignIds = $('targetCampaignIds').value;
+  session.targetAdsetIds = $('targetAdsetIds').value;
+  session.targetAdIds = $('targetAdIds').value;
   session.includeCampaign = $('includeCampaign').checked;
   session.includeAdset = $('includeAdset').checked;
   session.captureAdImage = $('captureAdImage').checked;
   session.captureAdPreview = $('captureAdPreview').checked;
   session.captureTree = structuredClone(captureTree);
   session.importedTree = structuredClone(importedTree);
+}
+
+function syncManualFieldDisabledState() {
+  const campaignOff = !$('includeCampaign').checked;
+  const adsetOff = !$('includeAdset').checked;
+  const adOff = !$('captureAdImage').checked && !$('captureAdPreview').checked;
+  $('targetCampaigns').disabled = campaignOff;
+  $('targetCampaignIds').disabled = campaignOff;
+  $('targetAdsets').disabled = adsetOff;
+  $('targetAdsetIds').disabled = adsetOff;
+  $('targetAds').disabled = adOff;
+  $('targetAdIds').disabled = adOff;
 }
 
 function syncSessionToForm() {
@@ -49,13 +68,14 @@ function syncSessionToForm() {
   $('targetCampaigns').value = session.targetCampaigns || '';
   $('targetAdsets').value = session.targetAdsets || '';
   $('targetAds').value = session.targetAds || '';
+  $('targetCampaignIds').value = session.targetCampaignIds || '';
+  $('targetAdsetIds').value = session.targetAdsetIds || '';
+  $('targetAdIds').value = session.targetAdIds || '';
   $('includeCampaign').checked = session.includeCampaign !== false;
   $('includeAdset').checked = session.includeAdset !== false;
   $('captureAdImage').checked = session.captureAdImage !== false;
   $('captureAdPreview').checked = session.captureAdPreview !== false;
-  $('targetCampaigns').disabled = !$('includeCampaign').checked;
-  $('targetAdsets').disabled = !$('includeAdset').checked;
-  $('targetAds').disabled = !$('captureAdImage').checked && !$('captureAdPreview').checked;
+  syncManualFieldDisabledState();
   $('sessionHint').textContent = 'Tool sẽ dùng tab Ads Manager đang active khi bạn bấm bắt đầu.';
   document.querySelectorAll('.session-tab').forEach((button) => button.classList.toggle('active', button.dataset.session === activeSessionId));
   renderCaptureTree();
@@ -83,12 +103,227 @@ function renderPlatform() {
   $('googlePanel').classList.toggle('hidden', regular || !google);
   $('metaPanel').classList.toggle('hidden', regular || google);
   $('captureSelection').classList.toggle('hidden', regular || google);
-  $('capture').querySelector('strong').textContent = regular ? 'Chụp trang hiện tại' : 'Bắt đầu xử lý';
+  updateCaptureButtonLabel();
   $('platformNotice').textContent = regular
     ? 'Chụp nội dung trang hiện tại thành một ảnh dài. Với Meta, lấy vùng thiết lập đang cuộn, bỏ menu và chân trang cố định để tránh mảng trắng. Kết quả là một link khi chọn Drive.'
     : google
-    ? 'Mở trang Google Ads cần chụp. Mỗi màn thiết lập sẽ có một ảnh và link riêng.'
+    ? 'Mở bảng Campaigns trên Google Ads, nhập file report (.xlsx), chọn loại campaign và cấp cần chụp.'
     : 'Mở Meta Ads Manager ở màn hình Edit và giữ cây Campaign / Ad set / Ad bên trái. Chọn phần cần chụp hoặc lấy link bên dưới.';
+}
+
+function googleSelectionOptions() {
+  return {
+    types: {
+      SEM: $('googleTypeSEM')?.checked === true
+    },
+    levels: {
+      campaign: $('googleIncludeCampaign')?.checked === true,
+      adgroup: $('googleIncludeAdgroup')?.checked === true,
+      ad: $('googleIncludeAd')?.checked === true,
+      preview: $('googleCapturePreview')?.checked === true
+    },
+    enabledOnly: $('googleEnabledOnly')?.checked !== false
+  };
+}
+
+function updateCaptureButtonLabel() {
+  const label = $('capture')?.querySelector('strong');
+  if (!label) return;
+  const regular = $('captureMode').value === 'regular';
+  const google = $('platform').value === 'google';
+  if (regular) {
+    label.textContent = 'Chụp trang hiện tại';
+    return;
+  }
+  if (google && googleReportTree.length && globalThis.GoogleAdsReport) {
+    try {
+      const { counts } = globalThis.GoogleAdsReport.buildGoogleJobs(googleReportTree, googleSelectionOptions());
+      label.textContent = globalThis.GoogleAdsReport.formatStartButtonLabel(counts);
+    } catch {
+      label.textContent = 'Bắt đầu (0 mục)';
+    }
+    return;
+  }
+  label.textContent = 'Bắt đầu xử lý';
+}
+
+function renderGoogleWarnings() {
+  const box = $('googleImportWarnings');
+  if (!box) return;
+  box.replaceChildren();
+  if (!googleReportWarnings.length) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  for (const warning of googleReportWarnings) {
+    const line = document.createElement('div');
+    line.textContent = `⚠ ${warning}`;
+    box.append(line);
+  }
+}
+
+function renderGoogleTypeCounts() {
+  const api = globalThis.GoogleAdsReport;
+  if (!api) return;
+  const stats = api.summarizeGoogleTree(googleReportTree, { excludeRemoved: true });
+  const map = [
+    { type: 'SEM', labelId: 'googleTypeLabelSEM', inputId: 'googleTypeSEM', supported: true },
+    { type: 'Video', labelId: 'googleTypeLabelVideo', inputId: 'googleTypeVideo', supported: false },
+    { type: 'Demand Gen', labelId: 'googleTypeLabelDemandGen', inputId: 'googleTypeDemandGen', supported: false },
+    { type: 'Display', labelId: 'googleTypeLabelDisplay', inputId: 'googleTypeDisplay', supported: false },
+    { type: 'PMax', labelId: 'googleTypeLabelPMax', inputId: 'googleTypePMax', supported: false },
+    { type: 'Khác', labelId: 'googleTypeLabelOther', inputId: 'googleTypeOther', supported: false, hideWhenZero: true }
+  ];
+  for (const item of map) {
+    const count = stats.byType[item.type] || 0;
+    const labelEl = $(item.labelId);
+    const inputEl = $(item.inputId);
+    if (!labelEl || !inputEl) continue;
+    const textEl = labelEl.querySelector('.google-type-text');
+    if (item.hideWhenZero) labelEl.classList.toggle('hidden', count === 0);
+    labelEl.classList.toggle('is-zero', count === 0);
+    if (item.supported) {
+      inputEl.disabled = false;
+      labelEl.classList.toggle('is-disabled', count === 0);
+      if (textEl) textEl.textContent = `${item.type} (${count})`;
+    } else {
+      inputEl.checked = false;
+      inputEl.disabled = true;
+      labelEl.classList.add('is-disabled');
+      if (textEl) {
+        textEl.replaceChildren(
+          document.createTextNode(`${item.type} (${count}) `),
+          Object.assign(document.createElement('em'), {
+            className: 'coming-soon',
+            textContent: item.type === 'Khác' ? '(không chụp)' : '(sắp có)'
+          })
+        );
+      }
+    }
+  }
+  if (googleReportTree.length) {
+    $('googleImportStatus').textContent = api.formatImportSummary(stats);
+  } else {
+    $('googleImportStatus').textContent = 'Chọn một hoặc nhiều file Campaign / Ad group / Ad report (.xlsx).';
+  }
+}
+
+async function saveGoogleState() {
+  const synced = (await chrome.storage.sync.get('settings')).settings || {};
+  const googleOptions = {
+    googleTypeSEM: $('googleTypeSEM').checked,
+    googleIncludeCampaign: $('googleIncludeCampaign').checked,
+    googleIncludeAdgroup: $('googleIncludeAdgroup').checked,
+    googleIncludeAd: $('googleIncludeAd').checked,
+    googleCapturePreview: $('googleCapturePreview').checked,
+    googleEnabledOnly: $('googleEnabledOnly').checked
+  };
+  await Promise.all([
+    chrome.storage.sync.set({ settings: { ...synced, ...googleOptions } }),
+    chrome.storage.local.set({ googleReportTree, googleReportWarnings })
+  ]);
+}
+
+function setSubtreeChecked(node, checked) {
+  node.checked = checked;
+  for (const child of node.children || []) setSubtreeChecked(child, checked);
+}
+
+function renderGoogleTree() {
+  const manager = $('googleStructureManager');
+  const container = $('googleStructureTree');
+  if (!manager || !container) return;
+  renderGoogleTypeCounts();
+  renderGoogleWarnings();
+  manager.classList.toggle('hidden', !googleReportTree.length);
+  container.replaceChildren();
+  const options = googleSelectionOptions();
+  const enabledOnly = options.enabledOnly;
+  const selectedTypes = new Set(Object.entries(options.types).filter(([, v]) => v).map(([k]) => k));
+  const badges = { campaign: 'C', adgroup: 'AG', ad: 'A' };
+
+  const renderNodes = (nodes, host, parentActive = true) => {
+    for (const node of nodes || []) {
+      if (node.status === 'removed') continue;
+      const statusOk = !enabledOnly || node.status !== 'paused';
+      const typeOk = node.level !== 'campaign' || selectedTypes.has(node.type);
+      const active = parentActive && statusOk && typeOk && node.checked !== false;
+
+      const branch = document.createElement('div');
+      branch.className = 'tree-branch';
+      const row = document.createElement('div');
+      row.className = `tree-row google-tree-row${active ? '' : ' is-dimmed'}`;
+      row.dataset.uid = node.uid;
+      row.dataset.level = node.level === 'adgroup' ? 'adset' : node.level;
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = node.checked !== false;
+      checkbox.title = 'Chọn/bỏ mục này';
+      checkbox.addEventListener('change', async () => {
+        setSubtreeChecked(node, checkbox.checked);
+        renderGoogleTree();
+        await saveGoogleState();
+      });
+
+      const badge = document.createElement('span');
+      badge.className = 'tree-badge';
+      badge.textContent = badges[node.level] || 'I';
+
+      const name = document.createElement('span');
+      name.className = 'tree-name';
+      if (node.level === 'ad') {
+        name.textContent = `${node.adCode || node.name}${node.id ? ` (${node.id})` : ''}`;
+        const urlNote = node.shortFinalUrl ? `\nURL: ${node.shortFinalUrl}` : '';
+        const h1Note = node.headline1 ? `\nH1: ${node.headline1}` : '';
+        name.title = `${node.adCode || node.name}\nAd ID: ${node.id || '—'}${urlNote}${h1Note}`;
+      } else {
+        name.textContent = node.name;
+        name.title = node.id ? `${node.name}\nID: ${node.id}` : node.name;
+      }
+
+      const meta = document.createElement('span');
+      if (node.level === 'campaign') {
+        const pill = document.createElement('span');
+        pill.className = 'google-type-pill';
+        pill.dataset.type = node.type || 'Khác';
+        pill.textContent = node.type === 'Khác' && node.rawType ? `Khác: ${node.rawType}` : (node.type || 'Khác');
+        meta.append(pill);
+      }
+      if (node.status === 'paused') {
+        const st = document.createElement('span');
+        st.className = 'google-status-pill';
+        st.textContent = 'Paused';
+        meta.append(st);
+      }
+
+      row.append(checkbox, badge, name, meta);
+      branch.append(row);
+      const visibleChildren = (node.children || []).filter((child) => child.status !== 'removed');
+      if (visibleChildren.length) {
+        const childrenHost = document.createElement('div');
+        childrenHost.className = 'tree-children';
+        renderNodes(visibleChildren, childrenHost, active);
+        branch.append(childrenHost);
+      }
+      host.append(branch);
+    }
+  };
+
+  renderNodes(googleReportTree, container, true);
+
+  let summaryText = '0 mục được chọn';
+  if (googleReportTree.length && globalThis.GoogleAdsReport) {
+    try {
+      const { counts } = globalThis.GoogleAdsReport.buildGoogleJobs(googleReportTree, options);
+      summaryText = `${counts.campaign} Campaign · ${counts.adgroup} Ad group · ${counts.ad} Ad`;
+    } catch (error) {
+      summaryText = error.message;
+    }
+  }
+  $('googleTreeSummary').textContent = summaryText;
+  updateCaptureButtonLabel();
 }
 
 function driveFolderId(value) {
@@ -124,17 +359,20 @@ function normalizedWebhookUrl(value) {
 function appsScriptNonJsonMessage(response, text) {
   const source = String(text || '');
   const finalUrl = String(response?.url || '');
+  const titleMatch = source.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const pageTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const withTitle = (msg) => (pageTitle ? `${msg} (${pageTitle})` : msg);
   if (response?.status === 404 || /page not found|requested url was not found/i.test(source)) {
-    return 'Không tìm thấy deployment Apps Script. Hãy dùng URL kết thúc bằng /exec; tool đã tự bỏ phần /a/tên-miền nếu có.';
+    return withTitle('Không tìm thấy deployment Apps Script. Hãy dùng URL kết thúc bằng /exec; tool đã tự bỏ phần /a/tên-miền nếu có.');
   }
   if (/accounts\.google\.com|servicelogin|sign in with google|đăng nhập/i.test(`${finalUrl}\n${source}`)) {
-    return 'Web App đang yêu cầu đăng nhập Google. Hãy Deploy Web app với Execute as: Me và Who has access: Anyone.';
+    return withTitle('Web App đang yêu cầu đăng nhập Google. Hãy Deploy Web app với Execute as: Me và Who has access: Anyone.');
   }
   if (response?.status === 413 || /request entity too large|payload too large/i.test(source)) {
-    return 'Google từ chối vì dữ liệu gửi lên quá lớn. Hãy giảm số phần ảnh tối đa hoặc chụp lại mục này.';
+    return withTitle('Google từ chối vì dữ liệu gửi lên quá lớn. Hãy giảm số phần ảnh tối đa hoặc chụp lại mục này.');
   }
   const status = response?.status ? ` (HTTP ${response.status})` : '';
-  return `Apps Script trả về trang web thay vì JSON${status}. Hãy mở Deploy > Manage deployments, chọn Web app, tạo New version và đặt quyền truy cập là Anyone.`;
+  return withTitle(`Apps Script trả về trang web thay vì JSON${status}. Hãy mở Deploy > Manage deployments, chọn Web app, tạo New version và đặt quyền truy cập là Anyone.`);
 }
 
 const cleanHeader = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -167,7 +405,7 @@ function parseDelimited(text) {
 async function rowsFromFile(file) {
   if (/\.xlsx$/i.test(file.name)) {
     const sheets = await globalThis.MetaAdsXlsx.parse(file);
-    const useful = sheets.find((sheet) => (sheet.rows[0] || []).some((header) => cleanHeader(header) === 'campaign id')) || sheets[0];
+    const useful = sheets.find((sheet) => (sheet.rows || []).slice(0, 10).some((row) => (row || []).some((header) => cleanHeader(header) === 'campaign id'))) || sheets[0];
     return useful?.rows || [];
   }
   return parseDelimited(await file.text());
@@ -240,11 +478,19 @@ function treeCounts(nodes, result = { campaign: 0, adset: 0, ad: 0 }) {
 
 function updateManualListsFromTree() {
   const names = { campaign: [], adset: [], ad: [] };
-  const visit = (nodes) => nodes.forEach((node) => { names[node.level].push(node.name); visit(node.children || []); });
+  const nodeIds = { campaign: [], adset: [], ad: [] };
+  const visit = (nodes) => nodes.forEach((node) => {
+    names[node.level].push(node.name);
+    nodeIds[node.level].push(node.id || '');
+    visit(node.children || []);
+  });
   visit(captureTree);
   $('targetCampaigns').value = names.campaign.join('\n');
+  $('targetCampaignIds').value = nodeIds.campaign.join('\n');
   $('targetAdsets').value = names.adset.join('\n');
+  $('targetAdsetIds').value = nodeIds.adset.join('\n');
   $('targetAds').value = names.ad.join('\n');
+  $('targetAdIds').value = nodeIds.ad.join('\n');
 }
 
 async function saveCaptureTree() {
@@ -254,6 +500,9 @@ async function saveCaptureTree() {
   session.targetCampaigns = $('targetCampaigns').value;
   session.targetAdsets = $('targetAdsets').value;
   session.targetAds = $('targetAds').value;
+  session.targetCampaignIds = $('targetCampaignIds').value;
+  session.targetAdsetIds = $('targetAdsetIds').value;
+  session.targetAdIds = $('targetAdIds').value;
   await chrome.storage.local.set({ captureSessions });
 }
 
@@ -373,9 +622,11 @@ function renderResultCard(card, result) {
 async function load() {
   const [synced, local] = await Promise.all([
     chrome.storage.sync.get('settings'),
-    chrome.storage.local.get(['webhookToken', 'captureTree', 'importedTree', 'captureSessions', 'googlePages'])
+    chrome.storage.local.get(['webhookToken', 'captureTree', 'importedTree', 'captureSessions', 'googlePages', 'googleReportTree', 'googleReportWarnings'])
   ]);
   const saved = { ...(synced.settings || {}), webhookToken: local.webhookToken || '', googlePages: local.googlePages ?? synced.settings?.googlePages ?? '' };
+  googleReportTree = Array.isArray(local.googleReportTree) ? local.googleReportTree : [];
+  googleReportWarnings = Array.isArray(local.googleReportWarnings) ? local.googleReportWarnings : [];
   const storedSession = local.captureSessions?.session1 || {};
   const fallbackSession = {
     targetCampaigns: Array.isArray(saved.targetCampaigns) ? saved.targetCampaigns.join('\n') : String(saved.targetCampaigns || ''),
@@ -396,13 +647,25 @@ async function load() {
   for (const id of ids) {
     if (saved[id] === undefined) continue;
     const el = $(id);
+    if (!el) continue;
     el.type === 'checkbox'
       ? el.checked = saved[id]
       : el.value = Array.isArray(saved[id]) ? saved[id].join('\n') : saved[id];
   }
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const activeUrl = activeTab?.url || '';
+    if (/^https:\/\/ads\.google\.com\//i.test(activeUrl)) {
+      $('platform').value = 'google';
+    } else if (/^https:\/\/adsmanager\.facebook\.com\//i.test(activeUrl)
+      || (/^https:\/\/(?:www|business)\.facebook\.com\//i.test(activeUrl) && /(?:adsmanager|ads\/manager)/i.test(activeUrl))) {
+      $('platform').value = 'meta';
+    }
+  } catch {}
   if (Number($('maxLoadWaitMs').value) < 30000) $('maxLoadWaitMs').value = '30000';
   document.querySelector(`input[name="destination"][value="${saved.uploadDrive ? 'drive' : 'local'}"]`).checked = true;
   renderDestination();
+  renderGoogleTree();
   renderPlatform();
   syncSessionToForm();
   await poll();
@@ -430,12 +693,36 @@ function navigationTree(nodes, enabled) {
   return result;
 }
 
+function parseManualPairs(namesText, idsText, levelLabel) {
+  const nameLines = String(namesText || '').split(/\r?\n/).map((line) => line.trim());
+  const idLines = String(idsText || '').split(/\r?\n/).map((line) => line.trim());
+  const total = Math.max(nameLines.length, idLines.length);
+  const pairs = [];
+  for (let i = 0; i < total; i++) {
+    const name = nameLines[i] || '';
+    const id = idLines[i] || '';
+    if (!name && !id) continue;
+    if (!name && id) {
+      throw new Error(`Dòng ${i + 1} ô ID ${levelLabel} có ID nhưng thiếu tên.`);
+    }
+    if (id && !/^\d+$/.test(id)) {
+      throw new Error(`Dòng ${i + 1} ô ID ${levelLabel} không hợp lệ ("${id}"): ID chỉ được chứa chữ số.`);
+    }
+    pairs.push({ name, id });
+  }
+  return pairs;
+}
+
 function sessionSettings(base, id, index) {
   const session = captureSessions[id];
   const captureAdImage = session.captureAdImage !== false;
   const captureAdPreview = session.captureAdPreview !== false;
   const enabled = { campaign: session.includeCampaign !== false, adset: session.includeAdset !== false, ad: captureAdImage || captureAdPreview };
-  const lines = (value) => String(value || '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+  const tree = navigationTree(session.captureTree || [], enabled);
+  const isMetaManual = base.captureMode !== 'regular' && base.platform !== 'google' && !tree.length;
+  const campaignPairs = isMetaManual && enabled.campaign ? parseManualPairs(session.targetCampaigns, session.targetCampaignIds, 'Campaign') : [];
+  const adsetPairs = isMetaManual && enabled.adset ? parseManualPairs(session.targetAdsets, session.targetAdsetIds, 'Ad set') : [];
+  const adPairs = isMetaManual && enabled.ad ? parseManualPairs(session.targetAds, session.targetAdIds, 'Ad') : [];
   return {
     ...base,
     sessionId: id,
@@ -443,10 +730,14 @@ function sessionSettings(base, id, index) {
     captureLevels: enabled,
     captureAdImage,
     captureAdPreview,
-    captureTree: navigationTree(session.captureTree || [], enabled),
-    targetCampaigns: enabled.campaign ? lines(session.targetCampaigns) : [],
-    targetAdsets: enabled.adset ? lines(session.targetAdsets) : [],
-    targetAds: enabled.ad ? lines(session.targetAds) : []
+    captureTree: tree,
+    targetCampaigns: campaignPairs.map((pair) => pair.name),
+    targetAdsets: adsetPairs.map((pair) => pair.name),
+    targetAds: adPairs.map((pair) => pair.name),
+    targetCampaignIds: campaignPairs.map((pair) => pair.id),
+    targetAdsetIds: adsetPairs.map((pair) => pair.id),
+    targetAdIds: adPairs.map((pair) => pair.id),
+    manualTargets: { campaign: campaignPairs, adset: adsetPairs, ad: adPairs }
   };
 }
 
@@ -482,7 +773,7 @@ async function testWebhook(showFailure = true) {
     // dù Web App vẫn hoạt động và khiến cả phiên chụp bị chặn oan.
     const checkUrl = new URL(url);
     checkUrl.searchParams.set('check', String(Date.now()));
-    const response = await fetch(checkUrl.toString(), { method: 'GET', redirect: 'follow', cache: 'no-store' });
+    const response = await fetch(checkUrl.toString(), { method: 'GET', credentials: 'omit', redirect: 'follow', cache: 'no-store' });
     const text = await response.text();
     let payload;
     try { payload = JSON.parse(text); } catch { throw new Error(appsScriptNonJsonMessage(response, text)); }
@@ -546,19 +837,45 @@ async function capture(resumeCapture = false) {
       }
     }
     activeSession().label = regular ? 'Trang hiện tại' : google ? 'Google Ads' : 'Tab Meta';
-    if (google || regular) {
+    if (regular) {
       settings.captureTree = [];
       settings.targetCampaigns = []; settings.targetAdsets = []; settings.targetAds = [];
+      settings.targetCampaignIds = []; settings.targetAdsetIds = []; settings.targetAdIds = [];
+      settings.manualTargets = { campaign: [], adset: [], ad: [] };
       settings.captureLevels = { campaign: true, adset: true, ad: true };
       settings.captureAdImage = true; settings.captureAdPreview = false;
+    } else if (google) {
+      settings.captureTree = [];
+      settings.targetCampaigns = []; settings.targetAdsets = []; settings.targetAds = [];
+      settings.targetCampaignIds = []; settings.targetAdsetIds = []; settings.targetAdIds = [];
+      settings.manualTargets = { campaign: [], adset: [], ad: [] };
+      const googleOptions = googleSelectionOptions();
+      settings.googleTypes = googleOptions.types;
+      settings.googleLevels = googleOptions.levels;
+      settings.googleEnabledOnly = googleOptions.enabledOnly;
+      settings.googleReportTree = structuredClone(googleReportTree);
+      if (googleReportTree.length && globalThis.GoogleAdsReport) {
+        const built = globalThis.GoogleAdsReport.buildGoogleJobs(googleReportTree, googleOptions);
+        if (!built.jobs.length) throw new Error('Không có mục nào khớp lựa chọn hiện tại để chụp.');
+        settings.captureLevels = {
+          campaign: googleOptions.levels.campaign,
+          adset: googleOptions.levels.adgroup,
+          ad: googleOptions.levels.ad || googleOptions.levels.preview
+        };
+        settings.captureAdImage = googleOptions.levels.ad;
+        settings.captureAdPreview = googleOptions.levels.preview;
+      } else {
+        settings.captureLevels = { campaign: true, adset: true, ad: true };
+        settings.captureAdImage = true; settings.captureAdPreview = false;
+      }
     }
     settings.tabId = activeTab.id;
     settings.resumeCapture = resumeCapture === true;
-    if (!Object.values(settings.captureLevels).some(Boolean)) throw new Error('Hãy bật ít nhất một cấp Campaign, Ad set hoặc Ad.');
+    if (!google && !Object.values(settings.captureLevels).some(Boolean)) throw new Error('Hãy bật ít nhất một cấp Campaign, Ad set hoặc Ad.');
     const persisted = { ...base, webhookToken: '', googlePages: '' };
     await Promise.all([
       chrome.storage.sync.set({ settings: persisted }),
-      chrome.storage.local.set({ webhookToken: base.webhookToken, googlePages: base.googlePages, captureSessions, quickCaptureSettings: { ...settings, resumeCapture: false } })
+      chrome.storage.local.set({ webhookToken: base.webhookToken, googlePages: base.googlePages, googleReportTree, googleReportWarnings, captureSessions, quickCaptureSettings: { ...settings, resumeCapture: false } })
     ]);
     if (base.uploadDrive && !(await testWebhook())) return;
 
@@ -654,21 +971,12 @@ $('stop').addEventListener('click', async () => {
   if (!response?.ok) showError(response?.error || 'Không thể gửi lệnh dừng.');
   else await poll();
 });
-for (const id of ['includeCampaign', 'includeAdset']) {
+for (const id of ['includeCampaign', 'includeAdset', 'captureAdImage', 'captureAdPreview']) {
   $(id).addEventListener('change', () => {
-    const map = { includeCampaign: 'targetCampaigns', includeAdset: 'targetAdsets' };
-    $(map[id]).disabled = !$(id).checked;
+    syncManualFieldDisabledState();
     syncFormToSession();
   });
 }
-$('captureAdImage').addEventListener('change', () => {
-  $('targetAds').disabled = !$('captureAdImage').checked && !$('captureAdPreview').checked;
-  syncFormToSession();
-});
-$('captureAdPreview').addEventListener('change', () => {
-  $('targetAds').disabled = !$('captureAdImage').checked && !$('captureAdPreview').checked;
-  syncFormToSession();
-});
 document.querySelectorAll('[data-stop-session]').forEach((button) => button.addEventListener('click', async () => {
   button.disabled = true;
   button.textContent = 'Đang dừng…';
@@ -716,6 +1024,9 @@ $('importFile').addEventListener('change', async (event) => {
   try {
     $('importStatus').textContent = `Đang đọc ${file.name}…`;
     const rows = await rowsFromFile(file);
+    if (globalThis.GoogleAdsReport?.detectReportPlatform(rows) === 'google') {
+      throw new Error('Đây là file report Google Ads, không phải file export Meta Ads. Hãy chuyển sang nền tảng Google Ads hoặc chọn file Meta.');
+    }
     captureTree = buildCaptureTree(rows);
     importedTree = structuredClone(captureTree);
     if (!captureTree.length) throw new Error('File không có Campaign / Ad set / Ad để chụp.');
@@ -727,6 +1038,49 @@ $('importFile').addEventListener('change', async (event) => {
   } catch (error) {
     $('importStatus').textContent = `Không đọc được file: ${error.message}`;
     showError(`Import thất bại: ${error.message}`);
+  } finally {
+    event.target.value = '';
+  }
+});
+
+for (const id of ['googleTypeSEM', 'googleIncludeCampaign', 'googleIncludeAdgroup', 'googleIncludeAd', 'googleCapturePreview', 'googleEnabledOnly']) {
+  $(id)?.addEventListener('change', () => {
+    renderGoogleTree();
+    saveGoogleState().catch(() => {});
+  });
+}
+
+$('clearGoogleTree')?.addEventListener('click', async () => {
+  googleReportTree = [];
+  googleReportWarnings = [];
+  renderGoogleTree();
+  await saveGoogleState();
+});
+
+$('resetGoogleTree')?.addEventListener('click', async () => {
+  for (const campaign of googleReportTree) setSubtreeChecked(campaign, true);
+  renderGoogleTree();
+  await saveGoogleState();
+});
+
+$('googleImportFile')?.addEventListener('change', async (event) => {
+  const files = [...(event.target.files || [])];
+  if (!files.length) return;
+  try {
+    $('googleImportStatus').textContent = `Đang đọc ${files.length} file report…`;
+    const entries = [];
+    for (const file of files) {
+      entries.push({ name: file.name, rows: await rowsFromFile(file) });
+    }
+    const parsed = globalThis.GoogleAdsReport.parseGoogleReports(entries);
+    googleReportTree = parsed.tree;
+    googleReportWarnings = parsed.warnings;
+    $('googleTypeSEM').checked = (parsed.stats.byType.SEM || 0) > 0;
+    renderGoogleTree();
+    await saveGoogleState();
+  } catch (error) {
+    $('googleImportStatus').textContent = `Không đọc được report: ${error.message}`;
+    showError(`Import Google report thất bại: ${error.message}`);
   } finally {
     event.target.value = '';
   }

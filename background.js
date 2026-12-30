@@ -1,3 +1,7 @@
+if (typeof importScripts === 'function' && !globalThis.GoogleAdsReport) {
+  importScripts('google-report.js');
+}
+
 const DEFAULTS = {
   outputFormat: 'post',
   uploadDrive: false,
@@ -25,6 +29,10 @@ const DEFAULTS = {
   platform: 'meta',
   googleLevel: 'campaign',
   googlePages: '',
+  googleTypes: { SEM: true },
+  googleLevels: { campaign: true, adgroup: true, ad: true, preview: true },
+  googleEnabledOnly: true,
+  googleReportTree: [],
   hideChrome: false,
   rowSelector: '',
   nameSelector: '',
@@ -246,17 +254,20 @@ function normalizedWebhookUrl(value) {
 function appsScriptNonJsonMessage(response, text) {
   const source = String(text || '');
   const finalUrl = String(response?.url || '');
+  const titleMatch = source.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const pageTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const withTitle = (msg) => (pageTitle ? `${msg} (${pageTitle})` : msg);
   if (response?.status === 404 || /page not found|requested url was not found/i.test(source)) {
-    return 'Không tìm thấy deployment Apps Script. Dùng URL /exec; không dùng phần /a/tên-miền trong link.';
+    return withTitle('Không tìm thấy deployment Apps Script. Dùng URL /exec; không dùng phần /a/tên-miền trong link.');
   }
   if (/accounts\.google\.com|servicelogin|sign in with google|đăng nhập/i.test(`${finalUrl}\n${source}`)) {
-    return 'Apps Script đang yêu cầu đăng nhập. Deploy Web app với Execute as: Me và Who has access: Anyone.';
+    return withTitle('Apps Script đang yêu cầu đăng nhập. Deploy Web app với Execute as: Me và Who has access: Anyone.');
   }
   if (response?.status === 413 || /request entity too large|payload too large/i.test(source)) {
-    return 'Ảnh quá lớn nên Apps Script từ chối upload. Hãy giảm số phần ảnh tối đa hoặc chụp lại mục này.';
+    return withTitle('Ảnh quá lớn nên Apps Script từ chối upload. Hãy giảm số phần ảnh tối đa hoặc chụp lại mục này.');
   }
   const status = response?.status ? ` (HTTP ${response.status})` : '';
-  return `Apps Script trả trang web thay vì JSON${status}. Hãy tạo New version trong Manage deployments và đặt quyền truy cập là Anyone.`;
+  return withTitle(`Apps Script trả trang web thay vì JSON${status}. Hãy tạo New version trong Manage deployments và đặt quyền truy cập là Anyone.`);
 }
 
 async function uploadThroughWebhook(dataUrl, filename, settings) {
@@ -268,7 +279,7 @@ async function uploadThroughWebhook(dataUrl, filename, settings) {
       makePublic: settings.makePublic ? '1' : '0'
     });
     const response = await fetch(webhookUrl, {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body, redirect: 'follow', cache: 'no-store'
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body, credentials: 'omit', redirect: 'follow', cache: 'no-store'
     });
     const text = await response.text();
     let payload;
@@ -515,7 +526,7 @@ async function captureEntityWithRetry(tab, settings, ordinal, initialSnapshot, j
       }
       return await captureOneAd(tab, settings, ordinal, snapshot, job.label, sessionId);
     } catch (error) {
-      if (error.message === '__MAC_STOPPED__') throw error;
+      if (error.message === '__MAC_STOPPED__' || error?.noRetry === true) throw error;
       lastError = error;
       if (attempt === maxAttempts) break;
     }
@@ -553,44 +564,235 @@ async function openGoogleCapturePage(tabId, url, settings, sessionId) {
   throw new Error('Google Ads chưa mở xong màn cần chụp.');
 }
 
-async function captureFingerprint(settings, page) {
+async function captureFingerprint(settings, page, jobs = []) {
   const url = new URL(page);
-  const named = settings.captureTree?.length || settings.targetCampaigns?.length || settings.targetAdsets?.length || settings.targetAds?.length;
+  const hasManualTargets = Boolean(settings.manualTargets?.campaign?.length || settings.manualTargets?.adset?.length || settings.manualTargets?.ad?.length);
+  const named = settings.captureTree?.length || settings.targetCampaigns?.length || settings.targetAdsets?.length || settings.targetAds?.length || hasManualTargets;
+  const googleReport = settings.captureMode !== 'regular' && settings.platform === 'google' && Array.isArray(jobs) && jobs.some((job) => job.source === 'report');
   const scope = settings.captureMode !== 'regular' && settings.platform === 'meta' && named
-    ? [url.origin, url.searchParams.get('act') || '', url.searchParams.get('business_id') || ''] : [url.href];
+    ? [url.origin, url.searchParams.get('act') || '', url.searchParams.get('business_id') || '']
+    : googleReport
+    ? [url.origin, url.searchParams.get('ocid') || '', url.searchParams.get('uscid') || '']
+    : [url.href];
   // Transient tab IDs and timing do not invalidate resume. Secrets only enter
   // the SHA-256 input, never the stored checkpoint or a diagnostic message.
-  const keys = ['captureMode', 'platform', 'captureTree', 'targetCampaigns', 'targetAdsets', 'targetAds', 'captureLevels', 'captureAdImage', 'captureAdPreview', 'uploadDrive', 'folderId', 'webhookUrl', 'webhookToken', 'makePublic', 'filenamePrefix', 'highlightAdvantage', 'highlightTA', 'highlightBudget', 'googlePages', 'googleLevel'];
+  const keys = ['captureMode', 'platform', 'captureTree', 'targetCampaigns', 'targetAdsets', 'targetAds', 'targetCampaignIds', 'targetAdsetIds', 'targetAdIds', 'manualTargets', 'captureLevels', 'captureAdImage', 'captureAdPreview', 'uploadDrive', 'folderId', 'webhookUrl', 'webhookToken', 'makePublic', 'filenamePrefix', 'highlightAdvantage', 'highlightTA', 'highlightBudget', 'googlePages', 'googleLevel', 'googleTypes', 'googleLevels', 'googleEnabledOnly'];
+  const jobIds = googleReport ? jobs.map((job) => job.jobId || `${job.type || ''}:${job.level}:${job.campaignId || ''}:${job.adGroupId || ''}:${job.adId || ''}`) : null;
   const stable = (value) => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])])) : value;
-  const input = JSON.stringify(stable({ scope, settings: Object.fromEntries(keys.map((key) => [key, settings[key] ?? null])) }));
+  const input = JSON.stringify(stable({ scope, jobIds, settings: Object.fromEntries(keys.map((key) => [key, settings[key] ?? null])) }));
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
   return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
 }
 
+function buildManualMetaJobs(settings) {
+  const list = (value) => Array.isArray(value) ? value.map((x) => String(x ?? '').trim()) : [];
+  const fromLevel = (level, label, namesKey, idsKey) => {
+    const pairs = Array.isArray(settings?.manualTargets?.[level]) ? settings.manualTargets[level] : null;
+    if (pairs) {
+      return pairs
+        .filter((item) => String(item?.name || '').trim())
+        .map((item) => ({ level, label, name: String(item.name).trim(), id: String(item.id || '').trim(), depth: 0 }));
+    }
+    const names = list(settings?.[namesKey]);
+    const ids = list(settings?.[idsKey]);
+    const out = [];
+    for (let i = 0; i < names.length; i++) {
+      if (!names[i]) continue;
+      out.push({ level, label, name: names[i], id: ids[i] || '', depth: 0 });
+    }
+    return out;
+  };
+  return [
+    ...fromLevel('campaign', 'Campaign', 'targetCampaigns', 'targetCampaignIds'),
+    ...fromLevel('adset', 'Ad set', 'targetAdsets', 'targetAdsetIds'),
+    ...fromLevel('ad', 'Ad', 'targetAds', 'targetAdIds')
+  ];
+}
+
+const GOOGLE_NO_RETRY_CODES = new Set([
+  'ID_MISMATCH', 'NAME_MISMATCH', 'ACCOUNT_MISMATCH', 'ENTITY_NOT_FOUND', 'AMBIGUOUS_MATCH', 'FORBIDDEN_ACTION', 'UNCONFIGURED_SELECTOR'
+]);
+
+function isNoRetryError(error) {
+  return Boolean(error && (error.noRetry === true || GOOGLE_NO_RETRY_CODES.has(error.code)));
+}
+
+function errorFromResponse(response, fallbackMessage) {
+  const err = new Error(response?.error || fallbackMessage);
+  if (response?.noRetry === true) err.noRetry = true;
+  if (response?.errorCode) err.code = response.errorCode;
+  return err;
+}
+
+const GOOGLE_ACCOUNT_PARAMS = ['ocid', 'euid', '__u', 'uscid', '__c', 'authuser', 'workspaceId', 'ascid'];
+
+function googleAccountUrl(baseHref, pathname, extraParams = {}) {
+  if (/^\/aw\/campaigns\/?$/i.test(pathname) && extraParams?.adGroupId && !extraParams?.campaignId) {
+    const err = new Error('Không được mở /aw/campaigns có adGroupId mà thiếu campaignId (Google trả Error 500).');
+    err.noRetry = true;
+    err.code = 'ID_MISMATCH';
+    throw err;
+  }
+  const base = new URL(baseHref);
+  const next = new URL(pathname, 'https://ads.google.com');
+  for (const [key, val] of Object.entries(extraParams || {})) {
+    if (val !== undefined && val !== null && val !== '') next.searchParams.set(key, String(val));
+  }
+  for (const key of GOOGLE_ACCOUNT_PARAMS) {
+    const val = base.searchParams.get(key);
+    if (val !== null) next.searchParams.set(key, val);
+  }
+  return next.toString();
+}
+
+function googleRsaAssetDetailsUrl(baseHref, { campaignId = '', adGroupId = '', adId = '' } = {}) {
+  const cId = String(campaignId || '').trim();
+  const agId = String(adGroupId || '').trim();
+  const aId = String(adId || '').trim();
+  if (!cId || !agId || !aId) {
+    const err = new Error('Thiếu campaignId, adGroupId hoặc adId để mở trang chi tiết RSA.');
+    err.noRetry = true;
+    err.code = 'ID_MISMATCH';
+    throw err;
+  }
+  return googleAccountUrl(baseHref, '/aw/unifiedassetreport/rsaassetdetails', {
+    campaignId: cId,
+    adGroupId: agId,
+    entityId: aId,
+    adGroupIdForEntity: agId,
+    isPMax: 'false',
+    adId: aId
+  });
+}
+
 function capturePayload(tab, settings, captured) {
-  const mappings = captured.map((shot) => ({ uid: shot.uid, parentUid: shot.parentUid, depth: shot.depth, level: shot.level, label: shot.label, name: shot.name, screenshot: shot.link, filename: shot.filename, parts: shot.parts, previewOnly: shot.previewOnly, previewRequested: shot.previewRequested, previewLink: shot.previewLink, previewError: shot.previewError }));
+  const mappings = captured.map((shot) => ({ uid: shot.uid, parentUid: shot.parentUid, depth: shot.depth, level: shot.level, label: shot.label, name: shot.name, screenshot: shot.link, filename: shot.filename, parts: shot.parts, previewOnly: shot.previewOnly, previewRequested: shot.previewRequested, previewLink: shot.previewLink, previewError: shot.previewError, adId: shot.adId || '', adCode: shot.adCode || '', finalUrl: shot.finalUrl || '', type: shot.type || '' }));
   const report = settings.captureMode === 'regular' ? captured[0]?.link || ''
-    : settings.captureTree?.length ? hierarchicalReport(settings.captureTree, mappings) : flatReport(mappings);
+    : settings.platform === 'google' && settings.googleNavigationTree?.length && globalThis.GoogleAdsReport
+      ? globalThis.GoogleAdsReport.formatGoogleCopyReport(settings.googleNavigationTree, mappings)
+      : settings.captureTree?.length ? hierarchicalReport(settings.captureTree, mappings) : flatReport(mappings);
   return { capturedAt: new Date().toISOString(), page: tab.url, screenshots: captured.filter((item) => item.screenshotCaptured), processed: captured, mappings, report, compactReport: compactReportLinks(report), copyHtml: richReportHtml(report), copyText: report };
 }
 
-async function prepareCaptureJob(tab, settings, job, sessionId) {
+async function openGoogleRouteIfNeeded(tabId, targetUrl, settings, sessionId) {
+  const currentTab = await chrome.tabs.get(tabId);
+  const current = new URL(currentTab.url);
+  const target = new URL(targetUrl);
+  const sameRoute = current.pathname === target.pathname
+    && (current.searchParams.get('campaignId') || '') === (target.searchParams.get('campaignId') || '')
+    && (current.searchParams.get('adGroupId') || '') === (target.searchParams.get('adGroupId') || '')
+    && (current.searchParams.get('adId') || '') === (target.searchParams.get('adId') || '');
+  if (!sameRoute) {
+    await openGoogleCapturePage(tabId, targetUrl, settings, sessionId);
+    if (settings.backgroundMode) await installBackgroundRenderShim(tabId);
+  }
+}
+
+async function prepareGoogleReportJob(tab, settings, job, sessionId, googleState) {
+  const assertOk = (res, fallback) => {
+    if (!res?.ok) throw errorFromResponse(res, fallback);
+    return res;
+  };
+  const baseUrl = googleState.baseUrl || tab.url;
+
+  if (job.level === 'campaign') {
+    await openGoogleRouteIfNeeded(tab.id, googleAccountUrl(baseUrl, '/aw/campaigns'), settings, sessionId);
+    try {
+      await send(tab.id, { type: 'MAC_GOOGLE_CLEAR_TOOL_FILTERS' });
+      assertOk(
+        await send(tab.id, { type: 'MAC_GOOGLE_FILTER_AND_OPEN', level: 'campaign', name: job.name, campaignId: job.campaignId }),
+        `Không thể mở Campaign "${job.name}" trên Google Ads.`
+      );
+      googleState.firstCampaignVerified = true;
+    } catch (error) {
+      if (!googleState.firstCampaignVerified && (error.code === 'ENTITY_NOT_FOUND' || error.code === 'ID_MISMATCH')) {
+        const accountError = new Error(`Report có thể thuộc tài khoản khác với tab đang mở. (Chi tiết: ${error.message})`);
+        accountError.noRetry = true;
+        accountError.code = 'ACCOUNT_MISMATCH';
+        throw accountError;
+      }
+      throw error;
+    }
+    assertOk(
+      await send(tab.id, { type: 'MAC_GOOGLE_OPEN_SETTINGS', level: 'campaign', name: job.name, campaignId: job.campaignId }),
+      `Không thể mở drawer Campaign settings cho "${job.name}".`
+    );
+    assertOk(
+      await send(tab.id, { type: 'MAC_GOOGLE_VERIFY_SCREEN', level: 'campaign', name: job.name, campaignId: job.campaignId }),
+      `Không xác minh được màn Campaign "${job.name}".`
+    );
+    return send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, name: job.name || '', useSettingsDrawer: true, settings });
+  }
+
+  if (job.level === 'adgroup') {
+    await openGoogleRouteIfNeeded(tab.id, googleAccountUrl(baseUrl, '/aw/adgroups', { campaignId: job.campaignId }), settings, sessionId);
+    await send(tab.id, { type: 'MAC_GOOGLE_CLEAR_TOOL_FILTERS' });
+    assertOk(
+      await send(tab.id, { type: 'MAC_GOOGLE_FILTER_AND_OPEN', level: 'adgroup', name: job.name, campaignId: job.campaignId, adGroupId: job.adGroupId }),
+      `Không thể mở Ad group "${job.name}" trên Google Ads.`
+    );
+    googleState.firstCampaignVerified = true;
+    assertOk(
+      await send(tab.id, { type: 'MAC_GOOGLE_OPEN_SETTINGS', level: 'adgroup', name: job.name, campaignId: job.campaignId, adGroupId: job.adGroupId }),
+      `Không thể mở drawer Ad group settings cho "${job.name}".`
+    );
+    assertOk(
+      await send(tab.id, { type: 'MAC_GOOGLE_VERIFY_SCREEN', level: 'adgroup', name: job.name, campaignId: job.campaignId, adGroupId: job.adGroupId }),
+      `Không xác minh được màn Ad group "${job.name}".`
+    );
+    return send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, name: job.name || '', useSettingsDrawer: true, settings });
+  }
+
+  if (job.level === 'ad') {
+    if (job.captureImage === false && job.capturePreview === true) {
+      return { ok: true, snapshot: { name: job.name || job.adCode || 'Ad', scrollTop: 0 } };
+    }
+    const rsaUrl = googleRsaAssetDetailsUrl(baseUrl, {
+      campaignId: job.campaignId,
+      adGroupId: job.adGroupId,
+      adId: job.adId
+    });
+    await openGoogleRouteIfNeeded(tab.id, rsaUrl, settings, sessionId);
+    googleState.firstCampaignVerified = true;
+    assertOk(
+      await send(tab.id, {
+        type: 'MAC_GOOGLE_VERIFY_SCREEN',
+        level: 'ad',
+        name: job.name,
+        campaignId: job.campaignId,
+        adGroupId: job.adGroupId,
+        adId: job.adId,
+        adGroupName: job.adGroupName || ''
+      }),
+      `Không xác minh được trang chi tiết RSA cho Ad ID ${job.adId}.`
+    );
+    return send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, name: job.name || '', settings });
+  }
+
+  return send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, name: job.name || '', settings });
+}
+
+async function prepareCaptureJob(tab, settings, job, sessionId, googleState = {}) {
   let prep;
   if (settings.captureMode === 'regular') {
     prep = await send(tab.id, { type: 'MAC_ENTITY_PREPARE', settings });
   } else if (settings.platform === 'google') {
-    if (job.url) {
-      await openGoogleCapturePage(tab.id, job.url, settings, sessionId);
-      if (settings.backgroundMode) await installBackgroundRenderShim(tab.id);
+    if (job.source === 'report') {
+      prep = await prepareGoogleReportJob(tab, settings, job, sessionId, googleState);
+    } else {
+      if (job.url) {
+        await openGoogleCapturePage(tab.id, job.url, settings, sessionId);
+        if (settings.backgroundMode) await installBackgroundRenderShim(tab.id);
+      }
+      prep = await send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, name: job.name || '', settings });
     }
-    prep = await send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, name: job.name || '', settings });
   } else if (job.name) {
     prep = await send(tab.id, { type: 'MAC_SELECT_TARGET_ENTITY', level: job.level, name: job.name, id: job.id || '', parentNames: job.parentNames || {} });
   } else {
     prep = await send(tab.id, { type: 'MAC_ENTITY_PREPARE', level: job.level, settings });
   }
-  if (!prep?.ok || prep.done || !prep.snapshot) throw new Error(prep?.error || `Không thể chuẩn bị ${job.label}.`);
+  if (!prep?.ok || prep.done || !prep.snapshot) throw errorFromResponse(prep, `Không thể chuẩn bị ${job.label}.`);
   if (prep.snapshot.scrollTop > 2) throw new Error(`${job.label} chưa về đầu. Tool sẽ bỏ ảnh tạm và thử lại từ đầu.`);
   return prep;
 }
@@ -602,11 +804,23 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
   const regular = settings.captureMode === 'regular';
   const google = isGoogleAdsUrl(tab.url);
   settings.platform = google ? 'google' : 'meta';
-  if (google || regular) {
+  const googleReportMode = !regular && google && Array.isArray(settings.googleReportTree) && settings.googleReportTree.length > 0 && Boolean(globalThis.GoogleAdsReport);
+  if (regular) {
     settings.captureTree = [];
     settings.targetCampaigns = []; settings.targetAdsets = []; settings.targetAds = [];
+    settings.targetCampaignIds = []; settings.targetAdsetIds = []; settings.targetAdIds = [];
+    settings.manualTargets = null;
     settings.captureAdImage = true; settings.captureAdPreview = false;
     settings.captureLevels = { campaign: true, adset: true, ad: true };
+  } else if (google) {
+    settings.captureTree = [];
+    settings.targetCampaigns = []; settings.targetAdsets = []; settings.targetAds = [];
+    settings.targetCampaignIds = []; settings.targetAdsetIds = []; settings.targetAdIds = [];
+    settings.manualTargets = null;
+    if (!googleReportMode) {
+      settings.captureAdImage = true; settings.captureAdPreview = false;
+      settings.captureLevels = { campaign: true, adset: true, ad: true };
+    }
   }
   if (!google && !regular && !Object.prototype.hasOwnProperty.call(suppliedSettings || {}, 'captureAdImage')) {
     settings.captureAdImage = suppliedSettings?.adPreviewOnly !== true;
@@ -624,13 +838,61 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
   let jobs = [];
   let debuggerAttached = false;
   let metricsOverridden = false;
+  const googleState = { baseUrl: tab.url, firstCampaignVerified: false };
+  const cleanupWarnings = [];
+  const addCleanupWarning = (msg) => {
+    const text = String(msg || '').trim();
+    if (text && !cleanupWarnings.includes(text)) cleanupWarnings.push(text);
+  };
+  let googleCleanupDone = false;
+  const runGoogleCleanup = async () => {
+    if (!googleReportMode || googleCleanupDone) return;
+    googleCleanupDone = true;
+    try { await send(tab.id, { type: 'MAC_GOOGLE_CLOSE_DRAWER' }); } catch {}
+    try {
+      const clearRes = await send(tab.id, { type: 'MAC_GOOGLE_CLEAR_TOOL_FILTERS' });
+      if (clearRes && clearRes.ok === false && clearRes.error) {
+        addCleanupWarning(clearRes.error);
+      }
+    } catch (err) {
+      if (err?.message) addCleanupWarning(err.message);
+    }
+  };
+  const fillPendingPreviewErrors = () => {
+    for (const item of captured) {
+      if (item.previewRequested && !item.previewLink && !item.previewError) {
+        item.previewError = 'Lần chạy dừng trước khi tới bước lấy link';
+      }
+    }
+  };
+  const appendWarnings = (message) => (cleanupWarnings.length ? `${message} ${cleanupWarnings.join(' ')}` : message);
   try {
-    jobs = regular ? [{ level: 'page', label: 'Trang', name: null }] : google ? googleCaptureJobs(settings.googlePages, settings.googleLevel) : treeJobs.length ? treeJobs : [
-      ...list(settings.targetCampaigns).map((name) => ({ level: 'campaign', label: 'Campaign', name, depth: 0 })),
-      ...list(settings.targetAdsets).map((name) => ({ level: 'adset', label: 'Ad set', name, depth: 0 })),
-      ...list(settings.targetAds).map((name) => ({ level: 'ad', label: 'Ad', name, depth: 0 }))
-    ];
-    const fingerprint = await captureFingerprint(settings, tab.url);
+    if (regular) {
+      jobs = [{ level: 'page', label: 'Trang', name: null }];
+    } else if (google) {
+      if (googleReportMode) {
+        const googleTypes = settings.googleTypes || { SEM: settings.googleTypeSEM !== false };
+        const googleLevels = settings.googleLevels || {
+          campaign: settings.googleIncludeCampaign !== false,
+          adgroup: settings.googleIncludeAdgroup !== false,
+          ad: settings.googleIncludeAd !== false,
+          preview: settings.googleCapturePreview !== false
+        };
+        const built = globalThis.GoogleAdsReport.buildGoogleJobs(settings.googleReportTree, {
+          types: googleTypes,
+          levels: googleLevels,
+          enabledOnly: settings.googleEnabledOnly !== false
+        });
+        settings.googleNavigationTree = built.tree;
+        jobs = built.jobs;
+        if (!jobs.length) throw new Error('Không có mục nào khớp lựa chọn hiện tại để chụp.');
+      } else {
+        jobs = googleCaptureJobs(settings.googlePages, settings.googleLevel);
+      }
+    } else {
+      jobs = treeJobs.length ? treeJobs : buildManualMetaJobs(settings);
+    }
+    const fingerprint = await captureFingerprint(settings, tab.url, jobs);
     if (suppliedSettings?.resumeCapture === true) {
       const saved = await chrome.storage.local.get(['captureCheckpoint', 'captureStatus']);
       const stored = saved.captureCheckpoint;
@@ -680,7 +942,10 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
     await setStatus({ state: 'running', progress: Math.round(nextIndex / Math.max(1, jobs.length) * 95), message: 'Đang chuẩn bị trang…', result: capturePayload(tab, settings, captured), error: null, targetTabId: tab.id, stopRequested: false, resumeAvailable: false, cleanupPending: true }, sessionId);
     const initialized = await send(tab.id, { type: 'MAC_CAPTURE_INIT', settings });
     if (!initialized?.ok) throw new Error(initialized?.error || 'Tab không phản hồi khi khởi tạo. Hãy F5 tab cần chụp rồi bấm Bắt đầu lại.');
-    if (initialized.version !== '6.8.2') throw new Error('Tab còn dùng mã chụp cũ. Hãy F5 tab một lần sau khi tải lại extension.');
+    if (initialized.version !== '6.9.0') throw new Error('Tab còn dùng mã chụp cũ. Hãy F5 tab một lần sau khi tải lại extension.');
+    if (googleReportMode) {
+      try { await send(tab.id, { type: 'MAC_GOOGLE_INIT_FILTERS' }); } catch {}
+    }
     if (!jobs.length) {
       const detected = await send(tab.id, { type: 'MAC_DETECT_LEVEL' });
       if (!detected?.level) throw new Error('Không xác định được cấp Campaign, Ad set hay Ad hiện tại.');
@@ -695,8 +960,12 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
       await keepBackgroundTabActive(tab.id, true);
       const job = jobs[index];
       const captureEnabled = job.captureEnabled !== false;
-      const captureImage = captureEnabled && (job.level !== 'ad' || settings.captureAdImage !== false);
-      const previewRequested = captureEnabled && job.level === 'ad' && settings.captureAdPreview === true;
+      const captureImage = job.source === 'report'
+        ? captureEnabled && job.captureImage !== false
+        : captureEnabled && (job.level !== 'ad' || settings.captureAdImage !== false);
+      const previewRequested = job.source === 'report'
+        ? captureEnabled && job.capturePreview === true
+        : captureEnabled && job.level === 'ad' && settings.captureAdPreview === true;
       const previewOnly = job.level === 'ad' && !captureImage && previewRequested;
       let record = captured.find((item) => item.index === index + 1);
       let completed = false;
@@ -705,19 +974,22 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
           if (await shouldStop(tab.id, sessionId)) throw new Error('__MAC_STOPPED__');
           await setStatus({ state: 'running', retrying: attempt > 1, message: `${job.label} ${index + 1}/${jobs.length}: ${attempt > 1 ? `thử lại ${attempt}/3…` : 'đang chuẩn bị…'}`, progress: Math.round(index / jobs.length * 95), error: null }, sessionId);
           if (captureEnabled && (captureImage || previewRequested)) {
-            const prep = await prepareCaptureJob(tab, settings, job, sessionId);
+            const prep = await prepareCaptureJob(tab, settings, job, sessionId, googleState);
             if (!record) {
               let image = null, filename = '', link = '';
               if (captureImage) {
                 // One outer retry budget covers preparation, capture, upload and preview.
                 image = await captureOneAd(tab, settings, captured.length + 1, prep.snapshot, job.label, sessionId);
-                filename = `${safe(settings.filenamePrefix)}_${String(index + 1).padStart(3, '0')}_${safe(job.label)}_${safe(image.name)}.png`;
+                if (job.source === 'report' && (job.level === 'campaign' || job.level === 'adgroup')) {
+                  try { await send(tab.id, { type: 'MAC_GOOGLE_CLOSE_DRAWER' }); } catch {}
+                }
+                filename = job.filename || `${safe(settings.filenamePrefix)}_${String(index + 1).padStart(3, '0')}_${safe(job.label)}_${safe(image.name)}.png`;
                 if (await shouldStop(tab.id, sessionId)) throw new Error('__MAC_STOPPED__');
                 if (settings.uploadDrive) link = await uploadThroughWebhook(image.dataUrl, filename, settings);
                 else { await downloadData(image.dataUrl, filename); link = `MetaAdsCapture/${filename}`; }
               }
               const detectedName = image?.name || prep.snapshot.name || '';
-              record = { index: index + 1, uid: job.uid || '', parentUid: job.parentUid || '', depth: job.depth || 0, level: job.level, label: job.label, filename, link, name: job.name || detectedName, detectedName, parts: image?.parts || 0, width: image?.width || 0, height: image?.height || 0, truncated: false, screenshotCaptured: captureImage, previewOnly, previewRequested, previewLink: '', previewError: '' };
+              record = { index: index + 1, uid: job.uid || '', parentUid: job.parentUid || '', depth: job.depth || 0, level: job.level, label: job.label, filename, link, name: job.name || detectedName, detectedName, parts: image?.parts || 0, width: image?.width || 0, height: image?.height || 0, truncated: false, screenshotCaptured: captureImage, previewOnly, previewRequested, previewLink: '', previewError: '', adId: job.adId || '', adCode: job.adCode || '', finalUrl: job.finalUrl || '', type: job.type || '' };
               captured.push(record);
               checkpoint.captured = captured;
               await chrome.storage.local.set({ captureCheckpoint: checkpoint });
@@ -725,10 +997,38 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
             }
             if (previewRequested && !record.previewLink) {
               try {
-                record.previewLink = await getAdPreviewLink(tab, settings, job.level);
+                if (job.source === 'report') {
+                  record.previewError = 'Đang lấy link Share… (chưa xong)';
+                  await setStatus({
+                    message: `${job.label} ${index + 1}/${jobs.length}: đang lấy link Share preview…`,
+                    result: capturePayload(tab, settings, captured)
+                  }, sessionId);
+                  const adsUrl = googleAccountUrl(googleState.baseUrl || tab.url, '/aw/ads', {
+                    campaignId: job.campaignId,
+                    adGroupId: job.adGroupId
+                  });
+                  await openGoogleRouteIfNeeded(tab.id, adsUrl, settings, sessionId);
+                  const shareRes = await send(tab.id, {
+                    type: 'MAC_GOOGLE_GET_AD_SHARE_LINK',
+                    campaignId: job.campaignId,
+                    adGroupId: job.adGroupId,
+                    adId: job.adId
+                  });
+                  if (!shareRes?.ok || !shareRes.link) {
+                    throw errorFromResponse(shareRes, 'Không lấy được link Share preview từ Google Ads.');
+                  }
+                  record.previewLink = shareRes.link;
+                  if (shareRes.cleanupWarning) addCleanupWarning(shareRes.cleanupWarning);
+                } else {
+                  record.previewLink = await getAdPreviewLink(tab, settings, job.level);
+                }
                 record.previewError = '';
               } catch (error) {
-                if (error.message !== '__MAC_STOPPED__') record.previewError = error.message;
+                if (error.message === '__MAC_STOPPED__') {
+                  record.previewError = 'Đã dừng trước khi lấy xong link';
+                } else {
+                  record.previewError = error.message;
+                }
                 throw error;
               }
             }
@@ -740,6 +1040,10 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
           checkpoint.captured = captured;
           await chrome.storage.local.set({ captureCheckpoint: checkpoint });
           if (error.message === '__MAC_STOPPED__') throw error;
+          if (isNoRetryError(error)) {
+            await setStatus({ retrying: false, result: capturePayload(tab, settings, captured), message: `${job.label}: ${error.message}` }, sessionId);
+            throw error;
+          }
           await setStatus({ retrying: attempt < 3, result: capturePayload(tab, settings, captured), message: `${job.label}: ${error.message}${attempt < 3 ? ` — đang thử lại (${attempt}/3).` : ''}` }, sessionId);
           if (attempt === 3) throw new Error(`${job.label} ${job.name || ''} vẫn lỗi sau 3 lần thử: ${error.message}`);
         }
@@ -751,21 +1055,26 @@ async function runCapture(tab, suppliedSettings, sessionId = suppliedSettings?.s
         await setStatus({ retrying: false, result: capturePayload(tab, settings, captured) }, sessionId);
       }
     }
+    await runGoogleCleanup();
+    fillPendingPreviewErrors();
     const payload = capturePayload(tab, settings, captured);
     const screenshots = payload.screenshots;
     if (settings.exportJson) {
       const jsonUrl = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(payload, null, 2))}`;
       await downloadData(jsonUrl, `${safe(settings.filenamePrefix)}_result.json`);
     }
-    await setStatus({ state: 'done', progress: 100, message: `Hoàn tất ${captured.length} mục (${screenshots.length} ảnh). Mở kết quả để Copy.`, result: payload, resumeAvailable: false }, sessionId);
+    await setStatus({ state: 'done', progress: 100, message: appendWarnings(`Hoàn tất ${captured.length} mục (${screenshots.length} ảnh). Mở kết quả để Copy.`), result: payload, resumeAvailable: false }, sessionId);
     try { await notifyCaptureComplete(tab, captured.length, screenshots.length); } catch {}
   } catch (error) {
+    await runGoogleCleanup();
+    fillPendingPreviewErrors();
     const result = !checkpoint && retainedResult ? retainedResult : capturePayload(tab, settings, captured);
     const resumePoint = checkpoint || resumeCandidate;
     const resumeAvailable = resumePoint?.version === '6.4.0' && Number.isInteger(resumePoint.nextIndex) && resumePoint.nextIndex < resumePoint.jobs?.length;
-    if (error.message === '__MAC_STOPPED__') await setStatus({ state: 'stopped', message: 'Đã dừng. Kết quả hiện có nằm trong Copy.', error: null, result, resumeAvailable }, sessionId);
-    else await setStatus({ state: 'error', message: `${error.message} Kết quả hiện có nằm trong Copy.`, error: error.message, result, resumeAvailable }, sessionId);
+    if (error.message === '__MAC_STOPPED__') await setStatus({ state: 'stopped', message: appendWarnings('Đã dừng. Kết quả hiện có nằm trong Copy.'), error: null, result, resumeAvailable }, sessionId);
+    else await setStatus({ state: 'error', message: appendWarnings(`${error.message} Kết quả hiện có nằm trong Copy.`), error: error.message, result, resumeAvailable }, sessionId);
   } finally {
+    await runGoogleCleanup();
     try { await send(tab.id, { type: 'MAC_RESTORE' }); } catch {}
     if (debuggerAttached) {
       if (metricsOverridden) try { await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.clearDeviceMetricsOverride'); } catch {}
